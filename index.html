@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ฐานข้อมูลวัสดุในโรงงาน</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef1f3;--card:#fff;--ink:#17232d;--mute:#5b6a76;--line:#d3dbe1;--accent:#f2b705;--steel:#1f3a50}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "IBM Plex Sans Thai",sans-serif}
+header{background:var(--steel);color:#fff;padding:24px 16px;border-bottom:8px solid var(--accent)}
+.wrap{max-width:1100px;margin:auto}
+h1{margin:0;font-size:1.8rem}
+main{padding:16px}
+input,button{font:inherit;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink)}
+button{cursor:pointer}
+button[aria-pressed=true]{background:var(--steel);color:#fff}
+:focus-visible{outline:3px solid var(--accent)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+#q{width:100%}
+#list{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+.item{text-align:left;border-left:6px solid var(--accent);padding:12px}
+.item b{display:block}
+.item span{color:var(--mute);font-size:.9rem}
+section.box{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px}
+.els{display:flex;flex-wrap:wrap;gap:8px}
+.els input{width:80px;display:block}
+dialog{width:min(600px,94vw);border:0;border-radius:10px;padding:20px}
+dialog::backdrop{background:#0009}
+table{width:100%;border-collapse:collapse}
+td{border-bottom:1px solid var(--line);padding:4px}
+.warn{background:#fff4cc;padding:8px;border-radius:6px}
+</style>
+</head>
+<body>
+<header><div class="wrap"><h1>ฐานข้อมูลวัสดุในโรงงาน</h1>โปรเจกต์กลศาสตร์วัสดุ ค้นหาเกรด ดูส่วนผสม การใช้งาน และความแข็ง</div></header>
+<main class="wrap">
+<div class="bar"><input id="q" type="search" placeholder="ค้นหาชื่อเกรดหรือการใช้งาน เช่น 1045, เพลา"></div>
+<div class="bar" id="tabs"></div>
+<div id="list"></div>
+
+<h2>เทียบค่าจากเครื่อง Alloy Analyzer</h2>
+<section class="box">
+<p>กรอก % ธาตุที่วัดได้ (เว้นว่างช่องที่ไม่มีค่า) ระบบจะแสดงเกรดที่ใกล้เคียง 3 อันดับ<br>
+<small>เครื่องชนิด XRF มือถือมักวัดคาร์บอน (C) ไม่ได้ จึงแยกเหล็กคาร์บอน 1020 กับ 1045 จากค่าอื่นได้ยาก</small></p>
+<div class="els" id="els"></div>
+<div id="result" aria-live="polite"></div>
+</section>
+</main>
+<dialog id="dlg"></dialog>
+
+<script>
+// [ชื่อ, กลุ่ม, Tensile MPa, อุณหภูมิตามเอกสาร, ความแข็ง, ส่วนผสม %, การใช้งาน, หมายเหตุ]
+const T="ค่าอุณหภูมินี้ในเอกสารไม่ใช่จุดหลอมเหลวจริง (เหล็กหลอมราว 1,400–1,540 °C) ควรตรวจสอบ";
+const M=[
+["Carbon Steel 1020","เหล็กกล้าคาร์บอน","394.72","400 °C","64 Rockwell","C:.17-.23 Mn:.3-.6 P:0-.04 S:0-.05 Fe:99.08-99.53","สลัก บูช เพลาและเฟืองงานเบา ขายึด งานเชื่อมทั่วไป",T],
+["Carbon Steel 1045 / S45C","เหล็กกล้าคาร์บอน","565","400 °C","84 Rockwell","C:.43-.5 Mn:.6-.9 P:0-.04 S:0-.05 Fe:98.5-99","เพลาส่งกำลัง เพลาข้อเหวี่ยง เฟือง สเตอร์ แกนกระบอกไฮดรอลิก",T],
+["Low Alloy Steel 4140","เหล็กกล้าผสมต่ำ","530–750","480 °C","92 Rockwell","C:.38-.43 Mn:.75-1 Cr:.8-1.1 Mo:.15-.25 Si:.15-.3 P:0-.035 S:0-.04","เพลาข้อเหวี่ยง ก้านสูบ เฟืองใหญ่ ประแจ สกรูและน็อตแรงสูง",T],
+["Stainless Steel 304","สเตนเลส","500–700","870 °C","215 HB","C:0-.08 Si:0-1 Mn:0-2 P:0-.045 S:0-.03 Cr:18-20 Ni:8-11","เพลา แกน ชิ้นส่วนหมุน บูช ข้อต่อ",T],
+["Stainless Steel 310","สเตนเลส","520","ทนความร้อนถึง 1150 °C","225 HV","C:0-.25 Mn:0-2 Si:0-1.5 P:0-.045 S:0-.03 Cr:24-26 Ni:19-22","เตาเผา หม้อน้ำ หม้อต้ม บอยเลอร์","เอกสารระบุ P สูงสุด 2.00% เว็บใช้ 0.045% ตามมาตรฐาน AISI 310"],
+["Stainless Steel 316","สเตนเลส","500–700","1400 °C","215 HB","Cr:16-18 Ni:10-14 Mo:2-3 C:0-.08 Mn:0-2 Si:0-1 P:0-.045 S:0-.03 N:0-.1","เพลาปั๊มน้ำ เพลากวน บูช น็อต สกรู แกนวาล์ว"],
+["Stainless Steel 420","สเตนเลส","655","1450–1510 °C","58 HRC","C:.15-.4 Mn:0-1 Si:0-1 Cr:12-14 Ni:0-.5 Mo:0-.5 P:0-.04 S:0-.03 Cu:0-.5 Al:0-.15 Sn:0-.05","เฟือง สปริง ใบมีด วาล์วเข็ม เครื่องมือผ่าตัด"],
+["Cast Iron","เหล็กหล่อ","150–350","1150–1250 °C","150–300 HB","C:2.5-4 Si:1-3 Mn:.5-1.2 P:0-.3 S:0-.15","เสื้อเครื่องจักร เสื้อเกียร์ เคสปั๊ม พูลเลย์ ล้อช่วยแรง"],
+["Aluminium","โลหะบริสุทธิ์","90–600","643–657 °C","20–51 HV","Al:99-100 Cu:.05-.2 Zn:0-.1 Mn:0-.05","สายไฟ บัสบาร์ ครีบระบายความร้อน ภาชนะ"],
+["Copper ทองแดง","โลหะบริสุทธิ์","200","1084.62 °C","40–150 HV","Cu:99.9-100 O:0-.04","สายไฟ บัสบาร์ ขดลวดมอเตอร์ สายดิน ท่อแลกเปลี่ยนความร้อน"],
+["Brass ทองเหลือง","โลหะผสม","250–550","900–940 °C","120–160 HB","Cu:60-63 Pb:2.5-3 Fe:0-.35 Zn:35-37.5","ประปา วาล์ว ก๊อกน้ำ ขั้วไฟฟ้า บูช เฟือง"],
+["Bronze ทองสัมฤทธิ์","โลหะผสม","300–800","850–1050 °C","60–240 HB","Cu:81-85 Sn:6.3-7.5 Pb:6-8 Zn:1-4","บูช ตลับลูกปืน แบริ่ง วาล์ว เพลา"],
+["Galvanized Steel Pipe","อื่นๆ","320–460","200 °C","50–150 HV","C:0-.25 Mn:0-.95 P:0-.05 S:0-.045 Cu:0-.4 Ni:0-.4 Cr:0-.4 Mo:0-.15 V:0-.08","ท่อน้ำ ท่อลมอัด งานโครงสร้าง ราวกันตก","200 °C เป็นอุณหภูมิใช้งานของชั้นสังกะสี ไม่ใช่จุดหลอมเหลว"],
+["PVC","พอลิเมอร์","50–80","ใช้งาน -20 ถึง 62 °C","82 Shore D","C:38.44 H:4.84 Cl:56.72","ท่อระบายน้ำ พื้นไวนิล ฉนวนสายไฟ กล่องพักสาย"],
+["PTFE / Teflon","พอลิเมอร์","23","ใช้งาน -200 ถึง 260 °C","55–65 Shore D","C:24.02 F:75.98","ฉนวน ซีล ปะเก็น บูช เทปพันเกลียว"],
+["Nylon (PA)","พอลิเมอร์","70–90","120 °C","85 Shore D","C:63.68 H:9.8 N:12.38 O:14.14","ลูกล้อ เฟือง บูช แบริ่ง ซีล ลูกกลิ้ง"],
+["Acrylic (PMMA)","พอลิเมอร์","66","80–90 °C","85 Shore D","C:59.99 H:8.06 O:31.95","ฝาครอบเครื่องมือวัด แผ่นกันฝุ่น หน้าต่างตรวจสอบ"]];
+
+const G={"ทั้งหมด":null,"เหล็ก (Ferrous)":["เหล็กกล้าคาร์บอน","เหล็กกล้าผสมต่ำ","สเตนเลส","เหล็กหล่อ"],"นอกกลุ่มเหล็ก":["โลหะบริสุทธิ์","โลหะผสม"],"พอลิเมอร์":["พอลิเมอร์"],"อื่นๆ":["อื่นๆ"]};
+const $=id=>document.getElementById(id);
+let group="ทั้งหมด";
+const comp=m=>m[5].split(" ").map(s=>{const [e,r]=s.split(":"),[a,b=a]=r.split("-");return[e,+a,+b]});
+
+function render(){
+  const q=$("q").value.toLowerCase();
+  $("list").innerHTML=M.map((m,i)=>(!G[group]||G[group].includes(m[1]))&&(m[0]+m[1]+m[6]).toLowerCase().includes(q)
+    ?`<button class="item" onclick="show(${i})"><b>${m[0]}</b><span>${m[1]}<br>ความแข็ง ${m[4]}</span></button>`:"").join("")
+    ||"ไม่พบวัสดุ ลองพิมพ์คำอื่นหรือเลือก “ทั้งหมด”";
+  $("tabs").innerHTML=Object.keys(G).map(k=>`<button aria-pressed="${k==group}" onclick="group='${k}';render()">${k}</button>`).join("");
+}
+
+function show(i){
+  const m=M[i],key="hard:"+m[0];
+  const rows=comp(m).map(([e,a,b])=>`<tr><td>${e}</td><td>${a==b?a:a==0?"≤ "+b:a+" – "+b} %</td></tr>`).join("");
+  $("dlg").innerHTML=`<h2>${m[0]}</h2><p>${m[1]}</p>
+  <p>Tensile strength: ${m[2]} MPa<br>อุณหภูมิ: ${m[3]}<br>ความแข็ง (ค่าอ้างอิง): ${m[4]}</p>
+  ${m[7]?`<p class="warn">${m[7]}</p>`:""}
+  <h3>ส่วนผสมทางเคมี</h3><table>${rows}</table>
+  <h3>การใช้งาน</h3><p>${m[6]}</p>
+  <p><label>ค่าความแข็งที่ทดสอบได้ <input id="hv" placeholder="เช่น 85 HRB"></label></p>
+  <form method="dialog"><button>ปิด</button></form>`;
+  const hv=$("hv");
+  hv.value=localStorage.getItem(key)||"";
+  hv.oninput=()=>localStorage.setItem(key,hv.value);
+  $("dlg").showModal();
+}
+
+function match(){
+  const input=[...document.querySelectorAll("#els input")].filter(x=>x.value!=="").map(x=>[x.name,+x.value]);
+  if(!input.length){$("result").innerHTML="";return}
+  const found=M.map((m,i)=>{
+    if(m[1]=="พอลิเมอร์")return;
+    const c=comp(m);let ok=0,diff=0,width=0;
+    for(const [e,v] of input){
+      const r=c.find(x=>x[0]==e),[,a,b]=r||[e,0,e=="Fe"?100:.1];
+      const d=Math.max(a-v,v-b,0);
+      if(d==0&&r)ok++;
+      diff+=d/(b||1);width+=(b-a)/(b||1);
+    }
+    return{i,m,ok,diff,width};
+  }).filter(x=>x&&x.ok).sort((a,b)=>b.ok-a.ok||a.diff-b.diff||a.width-b.width).slice(0,3);
+  $("result").innerHTML=found.map(x=>`<p><button onclick="show(${x.i})">${x.m[0]}</button> ตรง ${x.ok} จาก ${input.length} ธาตุ</p>`).join("")||"<p>ไม่พบเกรดที่ใกล้เคียง ตรวจสอบตัวเลขอีกครั้ง</p>";
+}
+
+$("els").innerHTML="C Si Mn P S Cr Ni Mo Cu Zn Sn Pb Al Fe".split(" ").map(e=>`<label>${e}<input type="number" step="any" min="0" name="${e}"></label>`).join("");
+$("els").oninput=match;
+$("q").oninput=render;
+render();
+</script>
+</body>
+</html>
