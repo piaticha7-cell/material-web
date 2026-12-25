@@ -6,7 +6,7 @@
 <title>ฐานข้อมูลวัสดุในโรงงาน</title>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#eef1f3;--card:#fff;--ink:#17232d;--mute:#5b6a76;--line:#d3dbe1;--accent:#f2b705;--steel:#1f3a50}
+:root{--bg:#eef1f3;--card:#fff;--ink:#17232d;--mute:#5b6a76;--line:#d3dbe1;--accent:#f2b705;--steel:#1f3a50;--pass:#238a46;--fail:#c93a3a;--unknown:#747d84}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "IBM Plex Sans Thai",sans-serif}
 header{background:var(--steel);color:#fff;padding:24px 16px;border-bottom:8px solid var(--accent)}
@@ -18,109 +18,185 @@ button{cursor:pointer}
 button[aria-pressed=true]{background:var(--steel);color:#fff}
 :focus-visible{outline:3px solid var(--accent)}
 .bar{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
-#q{width:100%}
+.summary{display:grid;grid-template-columns:repeat(4,minmax(140px,1fr));gap:10px;margin:12px 0}
+.summary button{border:0;text-align:left;padding:14px;border-top:6px solid var(--unknown)}
+.summary button strong{display:block;font-size:1.6rem}
+.summary button.pass{border-top-color:var(--pass)}
+.summary button.fail{border-top-color:var(--fail)}
+.summary button.unknown{border-top-color:var(--unknown)}
+.summary button.active{box-shadow:0 0 0 3px var(--accent)}
 #list{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
-.item{text-align:left;border-left:6px solid var(--accent);padding:12px}
+.item{text-align:left;border-left:8px solid var(--unknown);padding:12px}
+.item.pass{border-left-color:var(--pass)}
+.item.fail{border-left-color:var(--fail)}
+.item.unknown{border-left-color:var(--unknown)}
 .item b{display:block}
 .item span{color:var(--mute);font-size:.9rem}
-section.box{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px}
-.els{display:flex;flex-wrap:wrap;gap:8px}
-.els input{width:80px;display:block}
-dialog{width:min(600px,94vw);border:0;border-radius:10px;padding:20px}
+.status{display:inline-block;margin-top:8px;padding:3px 8px;border-radius:999px;font-weight:700}
+.status.pass{background:#dff3e5;color:#176b35}
+.status.fail{background:#fde2e2;color:#9d2424}
+.status.unknown{background:#edf0f2;color:#5e686f}
+dialog{width:min(700px,94vw);border:0;border-radius:10px;padding:20px}
 dialog::backdrop{background:#0009}
 table{width:100%;border-collapse:collapse}
 td{border-bottom:1px solid var(--line);padding:4px}
+th{text-align:left;background:#f5f7f8;padding:6px}
+td.match{background:#dff3e5;color:#176b35}
+td.mismatch{background:#fde2e2;color:#9d2424;font-weight:700}
+td.unchecked{background:#edf0f2;color:#5e686f}
 .warn{background:#fff4cc;padding:8px;border-radius:6px}
+@media(max-width:700px){.summary{grid-template-columns:repeat(2,minmax(130px,1fr))}}
 </style>
 </head>
 <body>
-<header><div class="wrap"><h1>ฐานข้อมูลวัสดุในโรงงาน</h1>โปรเจกต์กลศาสตร์วัสดุ ค้นหาเกรด ดูส่วนผสม การใช้งาน และความแข็ง</div></header>
+<header><div class="wrap"><h1>ฐานข้อมูลวัสดุในโรงงาน</h1>ผลตรวจวัสดุและความแข็งเทียบมาตรฐานจาก Material 2.pdf</div></header>
 <main class="wrap">
-<div class="bar"><input id="q" type="search" placeholder="ค้นหาชื่อเกรดหรือการใช้งาน เช่น 1045, เพลา"></div>
+<div id="summary" class="summary" aria-label="สรุปผลตรวจ"></div>
 <div class="bar" id="tabs"></div>
 <div id="list"></div>
-
-<h2>เทียบค่าจากเครื่อง Alloy Analyzer</h2>
-<section class="box">
-<p>กรอก % ธาตุที่วัดได้ (เว้นว่างช่องที่ไม่มีค่า) ระบบจะแสดงเกรดที่ใกล้เคียง 3 อันดับ<br>
-<small>เครื่องชนิด XRF มือถือมักวัดคาร์บอน (C) ไม่ได้ จึงแยกเหล็กคาร์บอน 1020 กับ 1045 จากค่าอื่นได้ยาก</small></p>
-<div class="els" id="els"></div>
-<div id="result" aria-live="polite"></div>
-</section>
 </main>
 <dialog id="dlg"></dialog>
 
+<script src="results.js"></script>
 <script>
-// [ชื่อ, กลุ่ม, Tensile MPa, อุณหภูมิตามเอกสาร, ความแข็ง, ส่วนผสม %, การใช้งาน, หมายเหตุ]
-const T="ค่าอุณหภูมินี้ในเอกสารไม่ใช่จุดหลอมเหลวจริง (เหล็กหลอมราว 1,400–1,540 °C) ควรตรวจสอบ";
+// [ชื่อ, กลุ่ม, Tensile MPa, อุณหภูมิที่สามารถทนได้, ความแข็ง, ส่วนผสม %, การใช้งาน, โครงสร้าง, แม่เหล็กดูด]
 const M=[
-["Carbon Steel 1020","เหล็กกล้าคาร์บอน","394.72","400 °C","64 Rockwell","C:.17-.23 Mn:.3-.6 P:0-.04 S:0-.05 Fe:99.08-99.53","สลัก บูช เพลาและเฟืองงานเบา ขายึด งานเชื่อมทั่วไป",T],
-["Carbon Steel 1045 / S45C","เหล็กกล้าคาร์บอน","565","400 °C","84 Rockwell","C:.43-.5 Mn:.6-.9 P:0-.04 S:0-.05 Fe:98.5-99","เพลาส่งกำลัง เพลาข้อเหวี่ยง เฟือง สเตอร์ แกนกระบอกไฮดรอลิก",T],
-["Low Alloy Steel 4140","เหล็กกล้าผสมต่ำ","530–750","480 °C","92 Rockwell","C:.38-.43 Mn:.75-1 Cr:.8-1.1 Mo:.15-.25 Si:.15-.3 P:0-.035 S:0-.04","เพลาข้อเหวี่ยง ก้านสูบ เฟืองใหญ่ ประแจ สกรูและน็อตแรงสูง",T],
-["Stainless Steel 304","สเตนเลส","500–700","870 °C","215 HB","C:0-.08 Si:0-1 Mn:0-2 P:0-.045 S:0-.03 Cr:18-20 Ni:8-11","เพลา แกน ชิ้นส่วนหมุน บูช ข้อต่อ",T],
-["Stainless Steel 310","สเตนเลส","520","ทนความร้อนถึง 1150 °C","225 HV","C:0-.25 Mn:0-2 Si:0-1.5 P:0-.045 S:0-.03 Cr:24-26 Ni:19-22","เตาเผา หม้อน้ำ หม้อต้ม บอยเลอร์","เอกสารระบุ P สูงสุด 2.00% เว็บใช้ 0.045% ตามมาตรฐาน AISI 310"],
-["Stainless Steel 316","สเตนเลส","500–700","1400 °C","215 HB","Cr:16-18 Ni:10-14 Mo:2-3 C:0-.08 Mn:0-2 Si:0-1 P:0-.045 S:0-.03 N:0-.1","เพลาปั๊มน้ำ เพลากวน บูช น็อต สกรู แกนวาล์ว"],
-["Stainless Steel 420","สเตนเลส","655","1450–1510 °C","58 HRC","C:.15-.4 Mn:0-1 Si:0-1 Cr:12-14 Ni:0-.5 Mo:0-.5 P:0-.04 S:0-.03 Cu:0-.5 Al:0-.15 Sn:0-.05","เฟือง สปริง ใบมีด วาล์วเข็ม เครื่องมือผ่าตัด"],
-["Cast Iron","เหล็กหล่อ","150–350","1150–1250 °C","150–300 HB","C:2.5-4 Si:1-3 Mn:.5-1.2 P:0-.3 S:0-.15","เสื้อเครื่องจักร เสื้อเกียร์ เคสปั๊ม พูลเลย์ ล้อช่วยแรง"],
-["Aluminium","โลหะบริสุทธิ์","90–600","643–657 °C","20–51 HV","Al:99-100 Cu:.05-.2 Zn:0-.1 Mn:0-.05","สายไฟ บัสบาร์ ครีบระบายความร้อน ภาชนะ"],
-["Copper ทองแดง","โลหะบริสุทธิ์","200","1084.62 °C","40–150 HV","Cu:99.9-100 O:0-.04","สายไฟ บัสบาร์ ขดลวดมอเตอร์ สายดิน ท่อแลกเปลี่ยนความร้อน"],
-["Brass ทองเหลือง","โลหะผสม","250–550","900–940 °C","120–160 HB","Cu:60-63 Pb:2.5-3 Fe:0-.35 Zn:35-37.5","ประปา วาล์ว ก๊อกน้ำ ขั้วไฟฟ้า บูช เฟือง"],
-["Bronze ทองสัมฤทธิ์","โลหะผสม","300–800","850–1050 °C","60–240 HB","Cu:81-85 Sn:6.3-7.5 Pb:6-8 Zn:1-4","บูช ตลับลูกปืน แบริ่ง วาล์ว เพลา"],
-["Galvanized Steel Pipe","อื่นๆ","320–460","200 °C","50–150 HV","C:0-.25 Mn:0-.95 P:0-.05 S:0-.045 Cu:0-.4 Ni:0-.4 Cr:0-.4 Mo:0-.15 V:0-.08","ท่อน้ำ ท่อลมอัด งานโครงสร้าง ราวกันตก","200 °C เป็นอุณหภูมิใช้งานของชั้นสังกะสี ไม่ใช่จุดหลอมเหลว"],
-["PVC","พอลิเมอร์","50–80","ใช้งาน -20 ถึง 62 °C","82 Shore D","C:38.44 H:4.84 Cl:56.72","ท่อระบายน้ำ พื้นไวนิล ฉนวนสายไฟ กล่องพักสาย"],
-["PTFE / Teflon","พอลิเมอร์","23","ใช้งาน -200 ถึง 260 °C","55–65 Shore D","C:24.02 F:75.98","ฉนวน ซีล ปะเก็น บูช เทปพันเกลียว"],
-["Nylon (PA)","พอลิเมอร์","70–90","120 °C","85 Shore D","C:63.68 H:9.8 N:12.38 O:14.14","ลูกล้อ เฟือง บูช แบริ่ง ซีล ลูกกลิ้ง"],
-["Acrylic (PMMA)","พอลิเมอร์","66","80–90 °C","85 Shore D","C:59.99 H:8.06 O:31.95","ฝาครอบเครื่องมือวัด แผ่นกันฝุ่น หน้าต่างตรวจสอบ"]];
+["Carbon Steel 1020","เหล็กกล้าคาร์บอน","420","400 °C","121 HB","C:0.17-0.230 Mn:0.30-0.60 P:≤0.04 S:≤0.05 Fe:99.08-99.53","สลัก (pin) บูช และชิ้นส่วนกลึงทั่วไปที่รับแรงไม่สูง ชิ้นส่วนขึ้นรูปเย็น แป้นยึด ขายึด งานเชื่อมประกอบทั่วไป เพลาและเฟืองงานเบาที่ชุบผิวแข็งแบบคาร์บูไรซิ่ง ใช้ในการผลิตชิ้นส่วนเครื่องจักร เพลาและเพลาลูกเบี้ยว แกนล้อ สลัก และกลไกเฟือง","Ferritic","ดูดติด"],
+["Carbon Steel 1045 หรือ S45C","เหล็กกล้าคาร์บอน","565","400 °C","163 HB","C:0.43-0.50 Mn:0.60-0.90 P:0-0.040 S:0-0.050 Fe:98.5-99","สลัก (pin) บูช และชิ้นส่วนกลึงทั่วไปในงานซ่อมบำรุง แกนกระบอกไฮดรอลิกและก้านโช้ค Rams, Sockets, Spindles, Hydraulic clamps งานชิ้นส่วนเครื่องจักรกลที่ต้องการความแข็งแรงสูง เพลาข้อเหวี่ยง ข้อต่อก้านพวงมาลัย เพลาล้อ ก้านสูบ ดอกสว่านเจาะบ่อน้ำมัน ชิ้นส่วนปั๊มน้ำ ท่อทนแรงดันสูง เฟืองเครื่องจักรขนาดใหญ่ หน้าจาน ประแจ เพลาส่งกำลัง เพลาลูกกลิ้ง","Ferritic","ดูดติด"],
+["Low Alloy Steel 4140","เหล็กกล้าผสมต่ำ","530-750","480 °C","197 HB","C:0.38-0.43 Fe:สมดุล Mn:0.80-1.10 P:≤0.035 S:≤0.040 Cr:0.80-1.10 Si:0.15-0.30 Mo:0.15-0.25","ปากกาจับชิ้นงาน ชิ้นส่วนรถไฟ เพลาเครื่องจักร แกนกลางเครื่องอัด แกนกลางแม่แรงไฮดรอลิก เฟืองเครื่องจักรขนาดใหญ่ สกรูและน็อตสำหรับอุตสาหกรรมน้ำมัน ชิ้นส่วนเครื่องจักรกลที่ต้องการความแข็งแรงสูง","Ferritic","ดูดติด"],
+["Stainless Steel 304","สเตนเลส","500-700","870 °C","215 HB","C:≤0.08 Fe:สมดุล Mn:≤2 P:≤0.045 Ni:8.0-11.0 S:≤0.03 Cr:18.0-20.0 Si:≤1","งานผลิตชิ้นส่วนเครื่องจักร เพลา แกน ชิ้นส่วนหมุน บูช ชิ้นส่วนข้อต่อและอุปกรณ์ในระบบเครื่องจักร ผลิตแกน ข้อต่อ ชิ้นส่วนประกอบ และอุปกรณ์ที่ต้องการความแข็งแรงและทนต่อการใช้งาน","Austenitic","ดูดติดน้อย"],
+["Stainless Steel 310","สเตนเลส","520","1050-1150 °C","201 HB","C:≤0.25 Fe:50-60 Mn:≤2 P:≤0.045 Ni:20 S:≤0.03 Cr:25 Si:≤1.5 N:≤0.10","ใช้ในงานอุตสาหกรรมที่ทนอุณหภูมิสูง เช่น เตาเผา หม้อน้ำ หม้อต้มและบอยเลอร์","Austenitic","ไม่ติด"],
+["Stainless Steel 316","สเตนเลส","500-700","870 °C","217 HB","C:≤0.08 Fe:61.8-72 Mn:≤2 P:≤0.045 Ni:10-14 S:≤0.03 Cr:16-18 Si:≤1 Mo:2-3","แกนเพลามอเตอร์ (Drive Shafts) เพลาปั๊มน้ำ เพลากวน บูช น็อต สกรู แกนวาล์วอุตสาหกรรมและชิ้นส่วนประกอบเครื่องจักร","Austenitic","ดูดติดน้อย"],
+["Stainless Steel 420","สเตนเลส","655","300 °C","241-461 HB","C:0.15-0.40 Fe:85-88 Mn:≤1 P:≤0.040 Ni:≤0.5 S:≤0.03 Cr:12-14 Si:≤1 Mo:≤0.5 Cu:≤0.5 Al:≤0.15 Sn:≤0.05","ชิ้นส่วนเฟือง สปริง ใบมีดเฉือน วาล์วเข็ม อุปกรณ์ตัดช้อนส้อม เพลาปั๊ม สลักข้อต่อ ลูกกลิ้งลำเลียงขนาดเล็ก และเพลาลูกเบี้ยว","Martensitic","ดูดติด"],
+["Cast Iron","เหล็กหล่อ","150-350","400 °C","150-300 HB","C:3-4 Fe:สมดุล Mn:1.0-1.7 P:≤0.15 Ni:0.05-0.10 S:≤0.12 Cr:0.05-0.45 Si:1.4-2.0 Mo:0.05-0.10 Cu:0.15-0.40","เสื้อเครื่องจักร เสื้อเกียร์ เคสปั๊ม ตัวเรือนเครื่องจักร พูลเลย์ มู่เล่ ล้อช่วยแรง เฟืองบางประเภท โรลเลอร์ลำเลียง ลูกกลิ้งรองรับวัสดุ และชิ้นส่วนสายพานลำเลียง","Ferritic","ดูดติด"],
+["Aluminium อะลูมิเนียม","โลหะบริสุทธิ์","90-600","150-200 °C","15 HB","Al:≥99.95","สายไฟ บัสบาร์ ครีบระบายความร้อน ฟอยล์ ภาชนะ ถัง ท่อแรงดันต่ำ และงานแผ่นต่าง ๆ","-","-"],
+["Copper ทองแดง","โลหะบริสุทธิ์","200","200 °C","35 HB","Cu:≥99.90","สายไฟ บัสบาร์ ขั้วต่อ ขดลวดมอเตอร์และหม้อแปลง สายดิน ท่อแลกเปลี่ยนความร้อน แบริ่งธรรมดา และแหวนรองกันรั่ว","-","-"],
+["Brass ทองเหลือง","โลหะผสม","250-550","200 °C","120-160 HB","Cu:>60 Zn:<40","อุปกรณ์ประปา วาล์ว ก๊อกน้ำ ระบบน้ำใช้ที่ทนต่อการกัดกร่อน ชิ้นส่วนระบบทำความร้อน หม้อน้ำ เครื่องแลกเปลี่ยนความร้อน ขั้วต่อ อุปกรณ์ไฟฟ้า บูช ตลับลูกปืน เฟือง ปืนและชิ้นส่วนเครื่องจักร เนื่องจากทนทานต่อการสึกหรอและขึ้นรูปได้ดี","-","-"],
+["Bronze ทองสัมฤทธิ์","โลหะผสม","300-800","230-260 °C","60-240 HB","Cu:80-95 Sn:5-20","งานบูช ตลับลูกปืน แบริ่ง วาล์ว และเพลาในเครื่องจักร","-","-"],
+["Galvanized Steel Pipe","อื่นๆ","320-460","200 °C","140 HB","C:0.25 Mn:0.95 P:0.05 Ni:0.4 S:0.045 Cr:0.40 Mo:0.15 Cu:0.40","ใช้ในระบบท่อส่งน้ำหรือน้ำหล่อเย็น ท่อระบายน้ำหรือของเหลวที่ไม่กัดกร่อนสังกะสี ท่ออากาศ ท่อลมอัด ท่อแยกทางกระจายของไหล งานโครงสร้างเหล็ก ราวกันตก และงานสาธารณูปโภคทั่วไป ในสภาพแวดล้อมที่ต้องการป้องกันการกัดกร่อนจากความชื้น","Ferritic","ดูดติด"],
+["Polyvinylchloride - PVC","พอลิเมอร์","50-80","60 °C","82 Shore D","C:38.4 Cl:56.8 H:4.8","โปรไฟล์หน้าต่างและประตู ท่อระบายน้ำ พื้นไวนิล แผ่นผนัง แผ่นโฟม แผ่นกันซึมหลังคา เปลือกนอกสายเคเบิล ชั้นฉนวน สายสื่อสาร และชุดสายไฟรถยนต์ ข้อต่อท่อ ท่อลำเลียงสารเคมี กล่องพักสายไฟ แผ่น PVC สำหรับทำแผ่นป้องกัน","-","-"],
+["Polytetrafluoroethylene - PTFE / Teflon","พอลิเมอร์","23","260 °C","55-65 Shore D","C:24 F:76","ฉนวนสายไฟ อุปกรณ์อิเล็กทรอนิกส์ ซีลแบริ่ง ตลับลูกปืนธรรมดา เฟือง แผ่นเลื่อนซีล ปะเก็น บูช แผ่นรองกันซึมทางเคมี สารหล่อลื่น ท่อ PTFE เทปซีลเกลียวในงานประปา และตัวกรองเมมเบรน PTFE","-","-"],
+["Polyamide - PA / Nylon","พอลิเมอร์","70-90","120 °C","85 Shore D","C:63.7 O:14.1 H:9.8 N:12.4","ลูกล้อ เฟือง บูช แบริ่ง เสื้อวาล์ว แหวนรองเครื่องจักร ซีล แหวนล็อก ลูกกลิ้ง เกียร์ และอะไหล่เครื่องจักรทดแทน","-","-"],
+["Polymethyl methacrylate - PMMA / Acrylic","พอลิเมอร์","66","70-90 °C","85 Shore D","C:59.99 H:8.06 O:31.95","ฝาครอบเครื่องมือวัด แผ่นหน้าต่างตรวจสอบ ฝาครอบไฟแสดงสถานะ แผ่นป้ายระบุอุปกรณ์ ฝาครอบอุปกรณ์ไฟฟ้า แผ่นกั้นป้องกันฝุ่น ปลอกสวมเพลา แหวนรองและตัวเว้นระยะ ข้อต่อเกลียว ลูกบิดปรับตั้ง กระบอกใสสำหรับตรวจสอบ","-","-"]];
 
 const G={"ทั้งหมด":null,"เหล็ก (Ferrous)":["เหล็กกล้าคาร์บอน","เหล็กกล้าผสมต่ำ","สเตนเลส","เหล็กหล่อ"],"นอกกลุ่มเหล็ก":["โลหะบริสุทธิ์","โลหะผสม"],"พอลิเมอร์":["พอลิเมอร์"],"อื่นๆ":["อื่นๆ"]};
 const $=id=>document.getElementById(id);
 let group="ทั้งหมด";
-const comp=m=>m[5].split(" ").map(s=>{const [e,r]=s.split(":"),[a,b=a]=r.split("-");return[e,+a,+b]});
+let statusFilter="ทั้งหมด";
+const comp=m=>m[5].split(" ").map(s=>{
+  const [e,r]=s.split(":");
+  return[e,r];
+});
+
+const resultFor=i=>window.MATERIAL_RESULTS?.[i]||{elements:{},hardness:null};
+const parseHardness=v=>{
+  const m=String(v||"").trim().match(/^(\d+(?:\.\d+)?)\s*(HRC|HRB|HRA|HB|HV|SHORE\s*[AD])$/i);
+  return m?{value:+m[1],unit:m[2].replace(/\s+/g," ").toUpperCase()}:null;
+};
+const parseHardnessRef=v=>{
+  const m=String(v||"").trim().match(/^(\d+(?:\.\d+)?)(?:\s*[–-]\s*(\d+(?:\.\d+)?))?\s*(HRC|HRB|HRA|HB|HV|SHORE\s*[AD])$/i);
+  return m?{min:+m[1],max:m[2]?+m[2]:null,unit:m[3].replace(/\s+/g," ").toUpperCase()}:null;
+};
+
+function elementCheck(ref,measured){
+  if(measured===null||measured===undefined||measured==="")return"unchecked";
+  if(ref==="สมดุล")return"unchecked";
+  const n=Number(measured);
+  if(!Number.isFinite(n))return"unchecked";
+  let r;
+  if((r=ref.match(/^([≤<])\s*(\d+(?:\.\d+)?)$/)))return n<=+r[2]?"pass":"fail";
+  if((r=ref.match(/^([≥>])\s*(\d+(?:\.\d+)?)$/)))return n>=+r[2]?"pass":"fail";
+  if((r=ref.match(/^(\d+(?:\.\d+)?)\s*[–-]\s*(\d+(?:\.\d+)?)$/)))return n>=+r[1]&&n<=+r[2]?"pass":"fail";
+  if(ref.match(/^\d+(?:\.\d+)?$/))return"unchecked";
+  return"unchecked";
+}
+
+function statusFor(i){
+  const m=M[i],r=resultFor(i),measured=[];
+  let hasMismatch=false,hasChecked=false,hasUnitMismatch=false;
+  for(const [e,ref] of comp(m)){
+    if(r.elements&&r.elements[e]!==null&&r.elements[e]!==undefined&&r.elements[e]!=="" ){
+      measured.push(e);
+      const s=elementCheck(ref,r.elements[e]);
+      if(s==="fail")hasMismatch=true;
+      if(s==="pass")hasChecked=true;
+    }
+  }
+  if(r.hardness!==null&&r.hardness!==undefined&&r.hardness!=="" ){
+    measured.push("hardness");
+    const actual=parseHardness(r.hardness),refHard=parseHardnessRef(m[4]);
+    if(actual&&refHard){
+      if(actual.unit!==refHard.unit)hasUnitMismatch=true;
+      else if(refHard.max===null){ /* รอช่วงมาตรฐาน จึงไม่ตัดสิน */ }
+      else if(actual.value>=refHard.min&&actual.value<=refHard.max)hasChecked=true;
+      else hasMismatch=true;
+    }
+  }
+  if(hasMismatch)return"fail";
+  if(measured.length===0)return"unknown";
+  if(hasUnitMismatch)return"unknown";
+  return hasChecked?"pass":"unknown";
+}
 
 function render(){
-  const q=$("q").value.toLowerCase();
-  $("list").innerHTML=M.map((m,i)=>(!G[group]||G[group].includes(m[1]))&&(m[0]+m[1]+m[6]).toLowerCase().includes(q)
-    ?`<button class="item" onclick="show(${i})"><b>${m[0]}</b><span>${m[1]}<br>ความแข็ง ${m[4]}</span></button>`:"").join("")
-    ||"ไม่พบวัสดุ ลองพิมพ์คำอื่นหรือเลือก “ทั้งหมด”";
+  const counts={ทั้งหมด:M.length,pass:0,fail:0,unknown:0};
+  M.forEach((m,i)=>counts[statusFor(i)]++);
+  const labels={ทั้งหมด:"ทั้งหมด",pass:"ตรงมาตรฐาน",fail:"ไม่ตรง",unknown:"ยังไม่ตรวจ"};
+  $("summary").innerHTML=["ทั้งหมด","pass","fail","unknown"].map(k=>`<button class="${k==="ทั้งหมด"?"":k} ${statusFilter===k?"active":""}" onclick="filterStatus('${k}')"><strong>${counts[k]}</strong>${labels[k]}</button>`).join("");
+
+  $("list").innerHTML=M.map((m,i)=>{
+    const s=statusFor(i);
+    if((!G[group]||G[group].includes(m[1]))&&(statusFilter==="ทั้งหมด"||statusFilter===s)){
+      const label=s==="pass"?"ตรงมาตรฐาน":s==="fail"?"ไม่ตรง":"ยังไม่ตรวจ";
+      return`<button class="item ${s}" onclick="show(${i})"><b>${m[0]}</b><span>${m[1]}<br>ความแข็ง ${m[4]}</span><br><span class="status ${s}">${label}</span></button>`;
+    }
+    return "";
+  }).join("")||"ไม่พบวัสดุ";
   $("tabs").innerHTML=Object.keys(G).map(k=>`<button aria-pressed="${k==group}" onclick="group='${k}';render()">${k}</button>`).join("");
 }
 
+function filterStatus(k){statusFilter=k;render()}
+
 function show(i){
-  const m=M[i],key="hard:"+m[0];
-  const rows=comp(m).map(([e,a,b])=>`<tr><td>${e}</td><td>${a==b?a:a==0?"≤ "+b:a+" – "+b} %</td></tr>`).join("");
-  $("dlg").innerHTML=`<h2>${m[0]}</h2><p>${m[1]}</p>
-  <p>Tensile strength: ${m[2]} MPa<br>อุณหภูมิ: ${m[3]}<br>ความแข็ง (ค่าอ้างอิง): ${m[4]}</p>
-  ${m[7]?`<p class="warn">${m[7]}</p>`:""}
-  <h3>ส่วนผสมทางเคมี</h3><table>${rows}</table>
+  const m=M[i],r=resultFor(i);
+  const chemicalRows=comp(m).map(([e,ref])=>{
+    const measured=r.elements?.[e];
+    const s=elementCheck(ref,measured);
+    const cls=s==="pass"?"match":s==="fail"?"mismatch":"unchecked";
+    const measuredText=measured===null||measured===undefined||measured===""?"ยังไม่มีผล":measured+" %";
+    return`<tr><td>${e}</td><td>${ref} %</td><td class="${cls}">${measuredText}</td></tr>`;
+  }).join("");
+
+  const actual=parseHardness(r.hardness),ref=parseHardnessRef(m[4]);
+  let hardnessClass="unchecked",hardnessText="ยังไม่มีผล";
+  if(actual&&ref){
+    if(actual.unit!==ref.unit){
+      hardnessClass="unchecked";
+      hardnessText=`${r.hardness} — หน่วยไม่ตรงกับมาตรฐาน (${ref.unit}) จึงไม่ตัดสิน`;
+    }else if(ref.max===null){
+      hardnessText=`${r.hardness} — มาตรฐานตัวเลขเดียวยังไม่ระบุช่วง จึงไม่ตัดสิน`;
+    }else if(actual.value>=ref.min&&actual.value<=ref.max){
+      hardnessClass="match";hardnessText=r.hardness;
+    }else{
+      hardnessClass="mismatch";hardnessText=r.hardness;
+    }
+  }else if(r.hardness){
+    hardnessText=`${r.hardness} — รูปแบบไม่รองรับการเปรียบเทียบ`;
+  }
+
+  const hardnessRow=`<tr><td>ความแข็ง</td><td>${m[4]}</td><td class="${hardnessClass}">${hardnessText}</td></tr>`;
+  $("dlg").innerHTML=`<h2>${m[0]}</h2>
+  <p>${m[1]}${m[7]!="-"?" · "+m[7]+" · "+m[8]:""}</p>
+  ${hardnessClass==="unchecked"&&r.hardness&&actual&&ref&&actual.unit!==ref.unit?'<p class="warn">หน่วยความแข็งไม่ตรงกัน: ระบบไม่ตัดสินผล ข้อมูลนี้ต้องตรวจยืนยันหน่วยก่อน</p>':""}
+  <h3>ตารางมาตรฐานและผลที่วัดได้</h3>
+  <table><thead><tr><th>รายการ</th><th>ค่ามาตรฐาน</th><th>ค่าที่วัดได้</th></thead><tbody>
+  <tr><td>Tensile Strength</td><td>${m[2]} MPa</td><td class="unchecked">${r.tensile??"ยังไม่มีผล"}</td></tr>
+  <tr><td>อุณหภูมิที่สามารถทนได้</td><td>${m[3]}</td><td class="unchecked">${r.temperature??"ยังไม่มีผล"}</td></tr>
+  ${hardnessRow}${chemicalRows}</tbody></table>
   <h3>การใช้งาน</h3><p>${m[6]}</p>
-  <p><label>ค่าความแข็งที่ทดสอบได้ <input id="hv" placeholder="เช่น 85 HRB"></label></p>
   <form method="dialog"><button>ปิด</button></form>`;
-  const hv=$("hv");
-  hv.value=localStorage.getItem(key)||"";
-  hv.oninput=()=>localStorage.setItem(key,hv.value);
   $("dlg").showModal();
 }
-
-function match(){
-  const input=[...document.querySelectorAll("#els input")].filter(x=>x.value!=="").map(x=>[x.name,+x.value]);
-  if(!input.length){$("result").innerHTML="";return}
-  const found=M.map((m,i)=>{
-    if(m[1]=="พอลิเมอร์")return;
-    const c=comp(m);let ok=0,diff=0,width=0;
-    for(const [e,v] of input){
-      const r=c.find(x=>x[0]==e),[,a,b]=r||[e,0,e=="Fe"?100:.1];
-      const d=Math.max(a-v,v-b,0);
-      if(d==0&&r)ok++;
-      diff+=d/(b||1);width+=(b-a)/(b||1);
-    }
-    return{i,m,ok,diff,width};
-  }).filter(x=>x&&x.ok).sort((a,b)=>b.ok-a.ok||a.diff-b.diff||a.width-b.width).slice(0,3);
-  $("result").innerHTML=found.map(x=>`<p><button onclick="show(${x.i})">${x.m[0]}</button> ตรง ${x.ok} จาก ${input.length} ธาตุ</p>`).join("")||"<p>ไม่พบเกรดที่ใกล้เคียง ตรวจสอบตัวเลขอีกครั้ง</p>";
-}
-
-$("els").innerHTML="C Si Mn P S Cr Ni Mo Cu Zn Sn Pb Al Fe".split(" ").map(e=>`<label>${e}<input type="number" step="any" min="0" name="${e}"></label>`).join("");
-$("els").oninput=match;
-$("q").oninput=render;
 render();
 </script>
 </body>
